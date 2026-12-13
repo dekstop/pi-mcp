@@ -1,0 +1,10 @@
+{
+  "name": "pi-mcp",
+  "version": "0.1.0",
+  "description": "Model Context Protocol bridge for pi: register MCP servers from mcp.json and use their tools",
+  "license": "MIT",
+  "keywords": ["pi", "pi-extension", "mcp", "model-context-protocol"],
+  "pi": {
+    "extensions": ["./index.ts"]
+  }
+}

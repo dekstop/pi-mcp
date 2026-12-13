@@ -1,0 +1,15 @@
+# dependencies (extension has none at runtime; pi provides typebox etc.)
+node_modules/
+
+# logs and scratch
+*.log
+npm-debug.log*
+
+# OS/editor junk
+.DS_Store
+Thumbs.db
+*~
+.*.swp
+
+# local overrides that may contain machine-specific settings
+.pi/settings.local.json
