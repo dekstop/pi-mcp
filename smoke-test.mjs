@@ -14,6 +14,7 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 
 import { loadMcpConfig, effectiveTransportType, toolAllowed } from "./config.ts";
@@ -26,7 +27,10 @@ const t0 = Date.now();
 const log = (...args) => console.log(`[${String(Date.now() - t0).padStart(6)}ms]`, ...args);
 
 // ---------------------------------------------------------------- config
-const cfg = loadMcpConfig(process.cwd());
+// Resolve ${EXT_DIR} from this module's own directory so the project-local
+// .pi/mcp.json works even when invoked from elsewhere.
+const extDir = fileURLToPath(new URL(".", import.meta.url));
+const cfg = loadMcpConfig(process.cwd(), extDir);
 if (cfg.errors.length) {
 	console.error("config errors:", cfg.errors);
 	process.exitCode = 1;

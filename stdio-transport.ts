@@ -3,7 +3,7 @@
  * newline-delimited JSON-RPC messages over its stdin/stdout.
  *
  * stderr is captured into a small ring buffer so connection/call failures can
- * report what the server printed (REA writes structured pino logs there).
+ * report what the server printed (many servers write structured logs there).
  */
 
 import { spawn, type ChildProcess } from "node:child_process";

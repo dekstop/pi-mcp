@@ -32,7 +32,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const DEFAULT_STARTUP_TIMEOUT_MS = 30_000;
-const DEFAULT_CALL_TIMEOUT_MS = 600_000; // Ghidra cold imports can be slow
+const DEFAULT_CALL_TIMEOUT_MS = 600_000; // heavy analysis can be slow to cold-start
 const DEFAULT_MAX_INLINE_TOOLS = 32;
 const LOG_TAIL = 30;
 
@@ -608,7 +608,7 @@ function mapContent(blocks: unknown): ContentBlock[] {
 	return out;
 }
 
-/** REA wraps analysis results in JSON envelopes that carry an evidence id. */
+/** Some servers wrap analysis results in JSON envelopes that carry an evidence id. */
 function extractEvidenceId(text: string): string | undefined {
 	if (!text || text.length > 2_000_000) return undefined;
 	const trimmed = text.trimStart();

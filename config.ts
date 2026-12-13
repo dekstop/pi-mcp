@@ -17,8 +17,8 @@
  *         "disabled": false,               // optional, any transport
  *         "toolPrefix": "override",        // optional name prefix
  *         "tools": {                       // optional allow/deny filter
- *           "include": ["open_binary", "list_*"],
- *           "exclude": ["gdb_console"]
+ *           "include": ["some_tool", "prefix_*"],
+ *           "exclude": ["noisy_tool"]
  *         },
  *         "executionMode": "sequential",   // optional, default "sequential"
  *         "startupTimeoutMs": 60000,       // optional
