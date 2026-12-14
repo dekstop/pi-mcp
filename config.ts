@@ -22,7 +22,8 @@
  *         },
  *         "executionMode": "sequential",   // optional, default "sequential"
  *         "startupTimeoutMs": 60000,       // optional
- *         "callTimeoutMs": 600000          // optional
+ *         "callTimeoutMs": 600000,         // optional
+ *         "maxResultBytes": 20000          // optional model-facing result budget
  *       }
  *     }
  *   }
@@ -75,6 +76,11 @@ export interface McpServerConfig {
 	executionMode?: "sequential" | "parallel";
 	startupTimeoutMs?: number;
 	callTimeoutMs?: number;
+	/**
+	 * Model-facing budget per text result (bytes). Results above it are
+	 * middle-cut and the full text is spilled to a temp file. Default 20000.
+	 */
+	maxResultBytes?: number;
 	[k: string]: unknown;
 }
 
@@ -153,6 +159,9 @@ function expandServer(
 	}
 	if (cfg.url && !/^https?:\/\//i.test(cfg.url)) {
 		errors.push(`mcpServers.${name}: url must be an http(s) URL`);
+	}
+	if (cfg.maxResultBytes !== undefined && (!Number.isFinite(cfg.maxResultBytes) || cfg.maxResultBytes <= 0)) {
+		errors.push(`mcpServers.${name}: "maxResultBytes" must be a positive number`);
 	}
 	return cfg;
 }

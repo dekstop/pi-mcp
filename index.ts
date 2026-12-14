@@ -26,6 +26,15 @@ import {
 	schemaToDescriptionSnippet,
 	type JsonSchemaObject,
 } from "./schema.ts";
+import {
+	DEFAULT_MAX_RESULT_BYTES,
+	formatBytes,
+	limitContentBlocks,
+	limitResultText,
+	type ContentBlock,
+	type McpResultDetails,
+} from "./result-guard.ts";
+import { mcpRenderResult } from "./renderers.ts";
 import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -36,16 +45,13 @@ const DEFAULT_CALL_TIMEOUT_MS = 600_000; // heavy analysis can be slow to cold-s
 const DEFAULT_MAX_INLINE_TOOLS = 32;
 const LOG_TAIL = 30;
 
-interface TextBlock {
-	type: "text";
-	text: string;
+/** Model-facing budget for one result, per server config or the default. */
+function resultBudget(state: ServerState): number {
+	const configured = state.config.maxResultBytes;
+	return configured !== undefined && Number.isFinite(configured) && configured > 0
+		? Math.floor(configured)
+		: DEFAULT_MAX_RESULT_BYTES;
 }
-interface ImageBlock {
-	type: "image";
-	data: string;
-	mimeType: string;
-}
-type ContentBlock = TextBlock | ImageBlock;
 
 /** Directory containing this extension (for ${EXT_DIR} config expansion). */
 function extensionDir(): string {
@@ -258,6 +264,7 @@ export default async function (pi: ExtensionAPI) {
 				description,
 				parameters: parameters as never,
 				executionMode: state.config.executionMode ?? "sequential",
+				renderResult: mcpRenderResult as never,
 				async execute(_toolCallId, params, signal, onUpdate, _ctx) {
 					return await runToolCall(state, tool.name, params, signal, onUpdate);
 				},
@@ -278,6 +285,8 @@ export default async function (pi: ExtensionAPI) {
 		state.piToolNames.add(searchName);
 		state.piToolNames.add(callName);
 
+		const budgetNote = `Listings and results larger than ${formatBytes(resultBudget(state))} are truncated in context; the full text is saved to a temp file named in the result.`;
+
 		pi.registerTool({
 			name: searchName,
 			label: `${serverName}: search tools`,
@@ -285,7 +294,8 @@ export default async function (pi: ExtensionAPI) {
 				`Search the tools offered by MCP server "${serverName}". ` +
 				`Omit query to list all tools (names + one-line summaries). ` +
 				`Use includeSchemas to fetch full input schemas for the matches. ` +
-				`Run a tool with ${callName}.`,
+				`Run a tool with ${callName}. ` +
+				budgetNote,
 			parameters: Type.Object({
 				query: Type.Optional(
 					Type.String({
@@ -297,6 +307,7 @@ export default async function (pi: ExtensionAPI) {
 				),
 			}) as never,
 			executionMode,
+			renderResult: mcpRenderResult as never,
 			async execute(_toolCallId, params, _signal, _onUpdate, _ctx) {
 				const stateNow = states.get(serverName);
 				if (!stateNow) throw new Error(`server "${serverName}" disappeared`);
@@ -319,17 +330,27 @@ export default async function (pi: ExtensionAPI) {
 					if (includeSchemas) lines.push(`  inputSchema: ${schemaToDescriptionSnippet(tool.inputSchema)}`);
 				}
 				if (matched.length > 200) lines.push(`… ${matched.length - 200} more matches omitted; narrow the query.`);
+				const limited = limitResultText(lines.join("\n"), {
+					maxBytes: resultBudget(stateNow),
+					server: serverName,
+					tool: "search_tools",
+				});
+				const details: McpResultDetails = { server: serverName, matched: matched.length };
+				if (limited.truncated) {
+					details.truncation = { totalBytes: limited.totalBytes, omittedBytes: limited.omittedBytes };
+					details.fullOutputPath = limited.fullOutputPath;
+				}
 				return {
-					content: [{ type: "text", text: lines.join("\n") }] as ContentBlock[],
-				details: { server: serverName, matched: matched.length },
-			};
+					content: [{ type: "text", text: limited.text }] as ContentBlock[],
+					details,
+				};
 		},
 		});
 
 		pi.registerTool({
 			name: callName,
 			label: `${serverName}: call tool`,
-			description: `Call a tool on MCP server "${serverName}" by name. Find names and input schemas with ${searchName}.`,
+			description: `Call a tool on MCP server "${serverName}" by name. Find names and input schemas with ${searchName}. ${budgetNote}`,
 			parameters: Type.Object({
 				tool: Type.String({ description: `Exact MCP tool name on server "${serverName}"` }),
 				callArgs: Type.Optional(
@@ -364,6 +385,7 @@ export default async function (pi: ExtensionAPI) {
 			parameters = permissiveObjectSchema();
 			description += `\n\nNote: the server's inputSchema could not be compiled for client-side validation. Intended schema:\n${schemaToDescriptionSnippet(tool.inputSchema)}`;
 		}
+		description += `\n\nResults larger than ${formatBytes(resultBudget(state))} are truncated in context; the full output is saved to a temp file named in the result.`;
 		return { parameters, description };
 	}
 
@@ -415,7 +437,7 @@ export default async function (pi: ExtensionAPI) {
 			content.push({ type: "text", text: JSON.stringify(result.structuredContent, null, 2) });
 		}
 
-		const details: Record<string, unknown> = {
+		const details: McpResultDetails = {
 			server: state.name,
 			tool: mcpToolName,
 			isError: !!result.isError,
@@ -429,7 +451,18 @@ export default async function (pi: ExtensionAPI) {
 				`MCP tool error from ${state.name}.${mcpToolName}: ${text.slice(0, 4000) || "server returned isError with no message"}`,
 			);
 		}
-		return { content, details };
+
+		// Budget the model-facing text; spill the full text to a temp file when truncated.
+		const limited = limitContentBlocks(content, {
+			maxBytes: resultBudget(state),
+			server: state.name,
+			tool: mcpToolName,
+		});
+		if (limited.truncated) {
+			details.truncation = { totalBytes: limited.totalBytes, omittedBytes: limited.omittedBytes };
+			details.fullOutputPath = limited.fullOutputPath;
+		}
+		return { content: limited.blocks, details };
 	}
 
 	// ------------------------------------------------------------------

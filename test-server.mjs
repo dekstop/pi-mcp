@@ -2,9 +2,10 @@
 /**
  * Tiny dependency-free MCP stdio server for testing pi-mcp.
  *
- * Exposes three tools (echo, add, now) so the extension's inline
+ * Exposes four tools (echo, add, now, blob) so the extension's inline
  * registration path and multi-server config merging can be exercised
- * without a heavyweight backend.
+ * without a heavyweight backend. `blob` returns a large filler result for
+ * testing output budgeting.
  *
  * Register it in .pi/mcp.json (project) or ~/.pi/agent/mcp.json (global):
  *   "test": { "command": "node", "args": ["/abs/path/to/test-server.mjs"] }
@@ -35,6 +36,13 @@ const TOOLS = {
 	now: {
 		description: "Return the current server time as ISO-8601.",
 		inputSchema: { type: "object", properties: {} },
+	},
+	blob: {
+		description: "Return a filler analysis result of roughly `bytes` bytes (for truncation testing).",
+		inputSchema: {
+			type: "object",
+			properties: { bytes: { type: "integer", description: "Approximate total output size in bytes" } },
+		},
 	},
 };
 
@@ -85,6 +93,13 @@ readline
 					case "now":
 						text = new Date().toISOString();
 						break;
+					case "blob": {
+						const target = Math.max(1024, Math.min(5_000_000, Math.floor(Number(args.bytes) || 60_000)));
+						const envelope = { evidence_id: "ev_blob_0001", subject: { kind: "filler" } };
+						const payload = "x".repeat(Math.max(0, target - JSON.stringify(envelope).length));
+						text = JSON.stringify({ ...envelope, payload });
+						break;
+					}
 					default:
 						text = "unreachable";
 				}

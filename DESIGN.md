@@ -41,6 +41,10 @@ configuration format.
 │   │    └── http-transport.ts    streamable HTTP (POST + SSE)    │
 │   ├── schema.ts        inputSchema sanitisation, TypeBox        │
 │   │                    pre-compile check, tool-name mapping     │
+│   ├── result-guard.ts  model-facing result budget: middle cut,  │
+│   │                    spill-to-temp-file                       │
+│   ├── renderers.ts     TUI renderResult: collapsed preview with │
+│   │                    ctrl+o expand hint                       │
 │   └── pi.registerTool / pi.registerCommand / lifecycle events   │
 └─────────────────────────────────────────────────────────────────┘
 ```
@@ -58,6 +62,13 @@ Module boundaries:
   server push.
 - **The extension layer (`index.ts`) owns pi integration**: tool
   registration, naming, commands, lifecycle, status reporting.
+- **Result handling is layered** (after the earendil-works/pi MCP
+  extension): the protocol layer preserves `content`/`structuredContent`;
+  `result-guard.ts` normalises and budgets the model-facing text (spill
+  to temp file when over budget); `renderers.ts` decides TUI presentation
+  (collapsed preview vs full output). `result-guard.ts` deliberately has
+  no pi imports so it is testable outside pi; only `index.ts` wires the
+  renderers in.
 
 ## Configuration
 
@@ -87,7 +98,8 @@ the global file (project wins). Kill switch: `PI_MCP_DISABLE=1`.
       "maxInlineTools": 32,                     // threshold for "auto"
       "executionMode": "sequential",            // sequential | parallel
       "startupTimeoutMs": 30000,
-      "callTimeoutMs": 600000
+      "callTimeoutMs": 600000,
+      "maxResultBytes": 20000                   // model-facing result budget
     }
   }
 }
@@ -122,6 +134,38 @@ a curated subset with `tools.include` + `inlineTools: "inline"`.
 `executionMode` defaults to **sequential**: stateful MCP servers (REA binds
 an analysis provider via `open_binary`) must not see interleaved calls.
 Servers known to be stateless can opt into `parallel`.
+
+## Result budget & rendering
+
+MCP results are unbounded in practice: REA evidence envelopes are budgeted
+at 32KB by the server itself, search listings run to tens of KB, and bulk
+analysis output grows with the target. Verbatim pass-through floods both
+the model context and the TUI (measured: unfiltered `search_tools` = 43KB;
+`list_procedures`/`list_strings` on a small binary = 9–14KB each, and real
+binaries are far larger).
+
+**Budget (`result-guard.ts`).** Every model-facing result — tool calls and
+`search_tools` listings — is capped at `maxResultBytes` (default 20000;
+pi's bash tool uses 10KB, but MCP results are analysis data and REA's own
+budget is 32KB). Over budget, the text gets a Codex-style **middle cut**
+(head and tail kept, ~half the budget each, cut on UTF-8-safe byte
+boundaries so single-line JSON blobs degrade gracefully), with a marker
+naming a temp file (`$TMPDIR/pi-mcp-<server>-<tool>-<ts>.txt`) that holds
+the full text. The model can read that file with the read tool; the path
+and truncation stats also go into `details` (never sent to the model).
+Images pass through untouched; the `isError` path is unchanged (already
+bounded). Multi-block results share one budget in block order.
+
+**Rendering (`renderers.ts`).** All registered tools get a `renderResult`:
+collapsed, the output shows its first 5 **visual** lines (wrapped-line
+aware — logical lines are misleading for one-line JSON) plus an
+`… (N more lines, ctrl+o to expand)` hint via pi's `keyHint`;
+expanded (ctrl+o) shows the full model-facing text. The spill-file path is
+shown in both states. The reference behaviour mirrors pi's bash tool and
+the `truncated-tool` example; `VisualLinePreview` and friends are
+fork-internal upstream, so a small local `PreviewText` component is used
+instead. Renderers only affect the TUI; print/RPC mode sees the budgeted
+content alone.
 
 ## Schema pipeline
 
@@ -191,6 +235,9 @@ breaking every call. All 285 REA schemas compile as-is.
 - **HTTP transport** is best-effort: the GET push stream retries with
   backoff and gives up silently after 5 attempts; session expiry (404) is
   surfaced as a request error rather than auto-reinitialised.
+- **Spill files** for truncated results accumulate in `$TMPDIR`
+  (`pi-mcp-*.txt`) until the OS cleans tmp; paths are reported in results
+  and `details`.
 
 ## Future work
 
@@ -202,4 +249,6 @@ breaking every call. All 285 REA schemas compile as-is.
 4. **Per-tool enable/disable in TUI** via `pi.setActiveTools()` integration
    (e.g. `/mcp enable <server> <tool>`).
 5. **Evidence-aware rendering**: REA results carry `evidence_id`s (already
-   extracted into `details`); a custom `renderResult` could link them.
+   extracted into `details`); with `renderResult` now in place they could
+   be surfaced or linked, alongside a `read_mcp_resource`-style helper for
+   spilled outputs and resources.

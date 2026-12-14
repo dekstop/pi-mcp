@@ -37,6 +37,50 @@ if (cfg.errors.length) {
 }
 console.log(`loaded ${Object.keys(cfg.servers).length} server(s) from ${cfg.filesRead.join(", ")}`);
 
+// ---------------------------------------------------- result budget checks
+// Offline regression tests for result-guard.ts (no server needed).
+{
+	const { limitResultText, limitContentBlocks, DEFAULT_MAX_RESULT_BYTES } = await import("./result-guard.ts");
+	const { readFileSync } = await import("node:fs");
+	let failures = 0;
+	const check = (name, cond) => {
+		if (!cond) {
+			failures++;
+			console.error(`  result-guard: FAILED ${name}`);
+		}
+	};
+
+	const long = JSON.stringify({ evidence_id: "ev_x", payload: "x".repeat(50_000), summary: "done" });
+	const r1 = limitResultText(long, { maxBytes: DEFAULT_MAX_RESULT_BYTES, server: "s", tool: "t" });
+	check("truncated flag", r1.truncated);
+	check("head kept", r1.text.startsWith('{"evidence_id":"ev_x"'));
+	check("tail kept", r1.text.trimEnd().endsWith('done"}'));
+	check("spill file exact", readFileSync(r1.fullOutputPath, "utf8") === long);
+	check("marker names spill file", r1.text.includes(r1.fullOutputPath));
+
+	const r2 = limitResultText("short", { maxBytes: DEFAULT_MAX_RESULT_BYTES, server: "s", tool: "t" });
+	check("short pass-through", !r2.truncated && r2.text === "short");
+
+	const emoji = "é€\u{1F389}".repeat(5000);
+	const r3 = limitResultText(emoji, { maxBytes: 2000, server: "s", tool: "t" });
+	check("utf8-safe cut", !r3.text.includes("\uFFFD"));
+
+	const r4 = limitContentBlocks(
+		[
+			{ type: "text", text: "a".repeat(1500) },
+			{ type: "image", data: "abc", mimeType: "image/png" },
+			{ type: "text", text: "b".repeat(40_000) },
+		],
+		{ maxBytes: 5000, server: "s", tool: "t" },
+	);
+	check("image untouched", r4.blocks.some((b) => b.type === "image"));
+	check("blocks truncated", r4.truncated && r4.blocks.length > 1);
+	check("spill joins text blocks", readFileSync(r4.fullOutputPath, "utf8") === "a".repeat(1500) + "\n" + "b".repeat(40_000));
+
+	console.log(failures === 0 ? "result-guard: all checks passed" : `result-guard: ${failures} check(s) FAILED`);
+	if (failures > 0) process.exitCode = 1;
+}
+
 const results = [];
 
 for (const [name, serverCfg] of Object.entries(cfg.servers)) {

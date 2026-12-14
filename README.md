@@ -18,6 +18,10 @@ reference server over stdio, with pi's local-model provider.
   REA's 285 tools would otherwise add ~117k tokens to every prompt.
 - Real client-side argument validation: MCP `inputSchema`s are compiled with
   TypeBox and enforced before any server call.
+- **Result budget**: results over `maxResultBytes` (default 20KB per server)
+  are truncated in context — head and tail kept, middle omitted — with the
+  full text spilled to a temp file the model can read. The TUI shows a
+  collapsed preview; `ctrl+o` expands it.
 - Progress notifications streamed into the TUI, cancellation support,
   automatic reconnect, `tools/list_changed` refresh.
 - `/mcp` command: status, reconnect, tool dumps, logs + server stderr.
@@ -66,9 +70,10 @@ Restart pi (or `/reload-runtime`), then check `/mcp`.
 Per-server options: `disabled`, `toolPrefix`, `tools: {include, exclude}`
 (glob filters), `inlineTools: "auto"|"inline"|"dispatch"`,
 `maxInlineTools` (default 32), `executionMode` (default `sequential`),
-`startupTimeoutMs`, `callTimeoutMs`. HTTP servers use `url` + `headers`.
-`${VAR}` / `${VAR:-default}` env references are expanded in strings, plus
-`${EXT_DIR}` (this extension's own directory, for bundled helper servers).
+`maxResultBytes` (default 20000), `startupTimeoutMs`, `callTimeoutMs`.
+HTTP servers use `url` + `headers`. `${VAR}` / `${VAR:-default}` env
+references are expanded in strings, plus `${EXT_DIR}` (this extension's
+own directory, for bundled helper servers).
 
 See [DESIGN.md](DESIGN.md) for the full design, including the schema
 pipeline, tiered registration rationale, and future work.
@@ -122,6 +127,8 @@ registers it for project-local runs.
 
 - MCP prompts/resources are not surfaced yet (v1); server-initiated
   sampling/elicitation is rejected with `-32601`.
+- Truncated results spill their full text to `$TMPDIR/pi-mcp-*.txt`; those
+  files are not auto-deleted (OS tmp cleanup applies).
 - Legacy SSE/WebSocket transports are rejected with a clear error.
 - `executionMode` defaults to `sequential` because stateful servers (REA
   binds one analysis target at a time) must not see interleaved calls.
