@@ -45,6 +45,10 @@ export interface Transport {
 	close(): void;
 	/** True once the channel is gone. */
 	closed: boolean;
+	/** Child process id, if the transport runs a local server process (stdio). */
+	pid?(): number | undefined;
+	/** Spawn time (ms epoch) of the local server process, if available. */
+	spawnedAt?(): number | undefined;
 }
 
 export type TransportFactory = (callbacks: {
@@ -167,6 +171,16 @@ export class McpClient {
 
 	get connected(): boolean {
 		return !this.closed && !!this.transport && !this.transport.closed;
+	}
+
+	/** Child process id of the connected stdio server, if any. */
+	get serverPid(): number | undefined {
+		return this.transport?.pid?.();
+	}
+
+	/** Spawn time (ms epoch) of the connected stdio server process, if known. */
+	get serverSpawnedAt(): number | undefined {
+		return this.transport?.spawnedAt?.();
 	}
 
 	private nextId(): JsonRpcId {

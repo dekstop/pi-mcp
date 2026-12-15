@@ -23,6 +23,8 @@ export interface StdioTransport extends Transport {
 	stderrTail(): string;
 	/** Child process id, if started. */
 	pid(): number | undefined;
+	/** Spawn time of the child process (ms epoch), if started. */
+	spawnedAt(): number | undefined;
 }
 
 export function createStdioTransport(
@@ -38,6 +40,7 @@ export function createStdioTransport(
 	let stderrBytes = 0;
 	let closed = false;
 	let parseErrors = 0;
+	let spawnedAt: number | undefined;
 
 	const pushStderr = (chunk: Buffer) => {
 		stderrChunks.push(chunk);
@@ -94,6 +97,7 @@ export function createStdioTransport(
 	}
 
 	const proc = child;
+	spawnedAt = Date.now();
 
 	proc.on("error", (error) => {
 		handleClose(`spawn error: ${error.message}`);
@@ -159,6 +163,9 @@ export function createStdioTransport(
 			},
 			pid() {
 				return proc?.pid;
+			},
+			spawnedAt() {
+				return proc ? spawnedAt : undefined;
 			},
 		};
 	}

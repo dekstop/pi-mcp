@@ -81,6 +81,64 @@ console.log(`loaded ${Object.keys(cfg.servers).length} server(s) from ${cfg.file
 	if (failures > 0) process.exitCode = 1;
 }
 
+// ------------------------------------------------ transport lifecycle checks
+// Offline regression test: a stdio server spawned via the transport must be
+// terminated (and reaped) promptly after client.close() — guards against
+// orphaned MCP server processes (see T-005).
+{
+	const serverPath = join(extDir, "test-server.mjs");
+	/** Captured from the client's factory so the client keeps its onData/onClose wiring. */
+	let transport;
+	const client = new McpClient({
+		createTransport: (callbacks) =>
+			(transport = createStdioTransport(
+				{ command: process.execPath, args: [serverPath] },
+				callbacks,
+			)),
+		startupTimeoutMs: 10_000,
+	});
+	let pid;
+	try {
+		await client.connect();
+		pid = transport.pid();
+		if (!pid) throw new Error("transport did not report a child pid");
+		log(`lifecycle: spawned test-server pid=${pid}`);
+		client.close();
+		const deadline = Date.now() + 3_000;
+		let reaped = false;
+		while (Date.now() < deadline) {
+			try {
+				process.kill(pid, 0);
+			} catch (error) {
+				if (error.code === "ESRCH") {
+					reaped = true;
+					break;
+				}
+				throw error;
+			}
+			await new Promise((resolve) => setTimeout(resolve, 100));
+		}
+		if (!reaped) throw new Error(`test-server (pid ${pid}) still alive 3 s after close()`);
+		log("lifecycle: child terminated and reaped after close() ✓");
+	} catch (error) {
+		console.error(`lifecycle: FAILED — ${error instanceof Error ? error.message : String(error)}`);
+		process.exitCode = 1;
+	} finally {
+		try {
+			client.close();
+		} catch {
+			/* ignore */
+		}
+		if (pid) {
+			try {
+				process.kill(pid, "SIGKILL");
+			} catch {
+				/* ignore */
+			}
+		}
+	}
+}
+
 const results = [];
 
 for (const [name, serverCfg] of Object.entries(cfg.servers)) {

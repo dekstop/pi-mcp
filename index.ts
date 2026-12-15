@@ -484,6 +484,8 @@ export default async function (pi: ExtensionAPI) {
 								? "dispatch (search+call)"
 								: `inline (${state.tools.length} tools)`;
 						detail = `${mode}${state.reportedToolCount !== state.tools.length ? `, ${state.reportedToolCount} reported` : ""}`;
+						const proc = processDetail(state);
+						if (proc) detail += `, ${proc}`;
 					} else if (state.status === "disabled") {
 						detail = "disabled";
 					} else {
@@ -542,7 +544,7 @@ export default async function (pi: ExtensionAPI) {
 				const stderr = safeStderrTail(state);
 				writeFileSync(
 					file,
-					`# ${state.name} status=${state.status}\nerror: ${state.error ?? "-"}\n\n## extension log\n${state.logs.join("\n")}\n\n## server stderr (tail)\n${stderr || "(empty)"}\n`,
+					`# ${state.name} status=${state.status}\nerror: ${state.error ?? "-"}\nserver process: ${processDetail(state) || "n/a"}\n\n## extension log\n${state.logs.join("\n")}\n\n## server stderr (tail)\n${stderr || "(empty)"}\n`,
 				);
 				ctx.ui.notify(`Wrote diagnostics for "${state.name}" to ${file}`, "info");
 				return;
@@ -556,10 +558,11 @@ export default async function (pi: ExtensionAPI) {
 		const parts: string[] = [];
 		for (const state of states.values()) {
 			if (state.status === "connected") {
+				const proc = processDetail(state);
 				parts.push(
-					state.registrationMode === "dispatch"
+					(state.registrationMode === "dispatch"
 						? `${state.name}: ${state.tools.length} tools via dispatch`
-						: `${state.name}: ${state.tools.length} tools`,
+						: `${state.name}: ${state.tools.length} tools`) + (proc ? ` (${proc})` : ""),
 				);
 			} else if (state.status === "error") {
 				parts.push(`${state.name}: ERROR (${firstLine(state.error ?? "")})`);
@@ -662,4 +665,22 @@ function extractEvidenceId(text: string): string | undefined {
 
 function firstLine(value: string): string {
 	return (value ?? "").split("\n")[0].slice(0, 200);
+}
+
+/** stdio server process info for status output: "pid 123, up 5m", or "remote" for http. Empty when not connected. */
+function processDetail(state: ServerState): string {
+	const client = state.client;
+	if (!client?.connected) return "";
+	const pid = client.serverPid;
+	if (pid === undefined) return "remote";
+	const started = client.serverSpawnedAt;
+	return started ? `pid ${pid}, up ${formatUptime(Date.now() - started)}` : `pid ${pid}`;
+}
+
+function formatUptime(ms: number): string {
+	const totalSeconds = Math.max(0, Math.floor(ms / 1000));
+	if (totalSeconds < 60) return `${totalSeconds}s`;
+	const minutes = Math.floor(totalSeconds / 60);
+	if (minutes < 60) return `${minutes}m`;
+	return `${Math.floor(minutes / 60)}h${minutes % 60}m`;
 }
